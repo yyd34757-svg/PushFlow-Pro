@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PushFlow Pro — Your Own Push Notification Service</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',system-ui,-apple-system,sans-serif;-webkit-tap-highlight-color:transparent}
+  ::selection{background:#7c3aed;color:#fff}
+  ::-webkit-scrollbar{width:9px}::-webkit-scrollbar-track{background:#070b16}::-webkit-scrollbar-thumb{background:linear-gradient(#7c3aed,#0ea5e9);border-radius:99px}
+  html{scroll-behavior:smooth}
+  body{background:#05070f;color:#eef1fb;min-height:100vh;overflow-x:hidden}
+
+  /* ---------- animated aurora background ---------- */
+  .aurora{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none}
+  .blob{position:absolute;border-radius:50%;filter:blur(90px);opacity:.55;will-change:transform}
+  .b1{width:560px;height:560px;background:#6d28d9;top:-180px;left:-120px;animation:drift1 16s ease-in-out infinite alternate}
+  .b2{width:520px;height:520px;background:#0369a1;top:-120px;right:-140px;animation:drift2 19s ease-in-out infinite alternate}
+  .b3{width:480px;height:480px;background:#be185d;bottom:-220px;left:38%;opacity:.32;animation:drift1 22s ease-in-out infinite alternate-reverse}
+  @keyframes drift1{from{transform:translate(0,0) scale(1)}to{transform:translate(120px,70px) scale(1.18)}}
+  @keyframes drift2{from{transform:translate(0,0) scale(1.1)}to{transform:translate(-110px,90px) scale(.94)}}
+  .grid-overlay{position:fixed;inset:0;z-index:0;pointer-events:none;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:52px 52px;mask-image:radial-gradient(ellipse 90% 65% at 50% 0%,#000 30%,transparent 75%)}
+
+  .wrap{max-width:1120px;margin:0 auto;padding:26px 18px 64px;position:relative;z-index:1}
+
+  /* ---------- nav ---------- */
+  nav{display:flex;justify-content:space-between;align-items:center;padding:8px 2px 30px}
+  .logo{font-size:25px;font-weight:800;letter-spacing:.3px;display:flex;align-items:center;gap:10px}
+  .logo-badge{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;font-size:19px;background:linear-gradient(145deg,#8b5cf6,#0ea5e9);box-shadow:0 6px 0 #3b1470,0 14px 26px rgba(124,58,237,.5),inset 0 1px 0 rgba(255,255,255,.45);transform:rotate(-6deg)}
+  .logo span{background:linear-gradient(90deg,#c4b5fd,#38bdf8);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .pill{font-size:12.5px;font-weight:600;padding:8px 15px;border:1px solid rgba(255,255,255,.16);border-radius:99px;color:#a5f3c5;background:rgba(255,255,255,.05);backdrop-filter:blur(10px);box-shadow:inset 0 1px 0 rgba(255,255,255,.15)}
+  .pill i{display:inline-block;width:8px;height:8px;border-radius:50%;background:#4ade80;margin-right:7px;box-shadow:0 0 10px #4ade80;animation:pulse 1.8s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  /* ---------- hero ---------- */
+  .hero{display:grid;grid-template-columns:1.15fr .85fr;gap:34px;align-items:center;padding:18px 0 44px}
+  @media(max-width:840px){.hero{grid-template-columns:1fr;text-align:center}}
+  .hero-tag{display:inline-block;font-size:12.5px;font-weight:700;letter-spacing:1.6px;text-transform:uppercase;color:#c4b5fd;border:1px solid rgba(167,139,250,.4);background:rgba(124,58,237,.14);padding:7px 14px;border-radius:99px;margin-bottom:18px}
+  .hero h1{font-size:clamp(36px,6.2vw,60px);line-height:1.05;font-weight:800;letter-spacing:-.5px}
+  .hero h1 span{background:linear-gradient(90deg,#a78bfa,#38bdf8,#f472b6,#a78bfa);background-size:220% auto;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine-text 5s linear infinite}
+  @keyframes shine-text{to{background-position:220% center}}
+  .hero p{color:#9fb0d0;max-width:540px;margin:18px 0 28px;font-size:16.5px;line-height:1.65}
+  @media(max-width:840px){.hero p{margin-inline:auto}}
+  .hero-cta{display:flex;gap:14px;flex-wrap:wrap}
+  @media(max-width:840px){.hero-cta{justify-content:center}}
+
+  /* ---------- 3D buttons (the makhon part) ---------- */
+  .btn3d{position:relative;border:0;cursor:pointer;border-radius:16px;padding:16px 28px;font-size:16px;font-weight:800;color:#fff;letter-spacing:.2px;overflow:hidden;isolation:isolate;
+    background:linear-gradient(145deg,#9d6bff 0%,#7c3aed 42%,#2563eb 100%);
+    box-shadow:0 7px 0 #34106e,0 18px 34px rgba(124,58,237,.48),inset 0 1.5px 0 rgba(255,255,255,.55),inset 0 -3px 8px rgba(0,0,0,.28);
+    transform:translateY(0);transition:transform .16s cubic-bezier(.34,1.56,.64,1),box-shadow .16s ease,filter .16s ease}
+  .btn3d::before{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.34),rgba(255,255,255,0) 46%);z-index:0;pointer-events:none}
+  .btn3d::after{content:'';position:absolute;top:0;left:-80%;width:55%;height:100%;background:linear-gradient(105deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-22deg);transition:left .55s ease;z-index:1;pointer-events:none}
+  .btn3d:hover{transform:translateY(-3px);filter:brightness(1.09);box-shadow:0 10px 0 #34106e,0 26px 44px rgba(124,58,237,.55),inset 0 1.5px 0 rgba(255,255,255,.6),inset 0 -3px 8px rgba(0,0,0,.28)}
+  .btn3d:hover::after{left:130%}
+  .btn3d:active{transform:translateY(5px);box-shadow:0 2px 0 #34106e,0 8px 18px rgba(124,58,237,.45),inset 0 1.5px 0 rgba(255,255,255,.4),inset 0 -2px 6px rgba(0,0,0,.3)}
+  .btn3d:disabled{opacity:.55;cursor:not-allowed;transform:none}
+  .btn3d > *{position:relative;z-index:2}
+  .btn-cyan{background:linear-gradient(145deg,#22d3ee,#0284c7 55%,#1d4ed8);box-shadow:0 7px 0 #083a5e,0 18px 34px rgba(14,165,233,.42),inset 0 1.5px 0 rgba(255,255,255,.55),inset 0 -3px 8px rgba(0,0,0,.28)}
+  .btn-cyan:hover{box-shadow:0 10px 0 #083a5e,0 26px 44px rgba(14,165,233,.5),inset 0 1.5px 0 rgba(255,255,255,.6),inset 0 -3px 8px rgba(0,0,0,.28)}
+  .btn-cyan:active{box-shadow:0 2px 0 #083a5e,0 8px 18px rgba(14,165,233,.4),inset 0 1.5px 0 rgba(255,255,255,.4)}
+  .btn-glass{background:linear-gradient(145deg,rgba(255,255,255,.16),rgba(255,255,255,.05));border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(12px);
+    box-shadow:0 7px 0 rgba(10,14,30,.85),0 18px 34px rgba(0,0,0,.42),inset 0 1.5px 0 rgba(255,255,255,.35)}
+  .btn-glass:hover{box-shadow:0 10px 0 rgba(10,14,30,.85),0 26px 44px rgba(0,0,0,.5),inset 0 1.5px 0 rgba(255,255,255,.4)}
+  .btn-glass:active{box-shadow:0 2px 0 rgba(10,14,30,.85),0 8px 18px rgba(0,0,0,.4),inset 0 1.5px 0 rgba(255,255,255,.3)}
+  .btn-full{width:100%;margin-top:16px}
+
+  /* ---------- 3D phone mockup ---------- */
+  .phone-scene{perspective:1200px;display:grid;place-items:center;padding:10px 0}
+  .phone{width:262px;height:520px;border-radius:42px;padding:12px;position:relative;transform-style:preserve-3d;
+    background:linear-gradient(160deg,#2a3350,#0b1020 55%,#1a2140);
+    box-shadow:28px 42px 70px rgba(0,0,0,.65),-6px -6px 24px rgba(139,92,246,.22),inset 0 1.5px 0 rgba(255,255,255,.35),inset 0 -2px 6px rgba(0,0,0,.6);
+    animation:floaty 5.5s ease-in-out infinite}
+  @keyframes floaty{0%,100%{transform:rotateY(-14deg) rotateX(5deg) translateY(0)}50%{transform:rotateY(-9deg) rotateX(3deg) translateY(-14px)}}
+  .screen{width:100%;height:100%;border-radius:32px;overflow:hidden;position:relative;background:radial-gradient(340px 260px at 20% 0%,rgba(124,58,237,.55),transparent 65%),radial-gradient(320px 280px at 95% 22%,rgba(14,165,233,.45),transparent 65%),linear-gradient(180deg,#0d1330,#070b1a);padding:20px 14px}
+  .notch{width:96px;height:24px;background:#05070f;border-radius:99px;margin:0 auto 16px;box-shadow:inset 0 1px 0 rgba(255,255,255,.15)}
+  .screen-time{text-align:center;font-size:40px;font-weight:800;letter-spacing:.5px}
+  .screen-date{text-align:center;color:#9fb0d0;font-size:13px;margin:2px 0 22px}
+  .notif{background:rgba(255,255,255,.11);border:1px solid rgba(255,255,255,.18);backdrop-filter:blur(14px);border-radius:20px;padding:13px 14px;margin-bottom:11px;box-shadow:0 14px 28px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.25);opacity:0;transform:translateY(-16px) scale(.96);animation:notif-in .7s cubic-bezier(.34,1.4,.64,1) forwards}
+  .notif:nth-child(4){animation-delay:.7s}.notif:nth-child(5){animation-delay:1.7s}.notif:nth-child(6){animation-delay:2.7s}
+  @keyframes notif-in{to{opacity:1;transform:translateY(0) scale(1)}}
+  .notif-head{display:flex;align-items:center;gap:8px;font-size:11.5px;color:#aebadd;text-transform:uppercase;letter-spacing:.8px;font-weight:700}
+  .notif-icon{width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:12px;background:linear-gradient(145deg,#8b5cf6,#0ea5e9);box-shadow:0 3px 0 rgba(30,10,70,.8),inset 0 1px 0 rgba(255,255,255,.5)}
+  .notif-title{font-weight:800;font-size:14.5px;margin:7px 0 2px}
+  .notif-body{color:#c3cde8;font-size:13px;line-height:1.45}
+  .phone-glow{position:absolute;inset:auto -30px -46px -30px;height:90px;background:radial-gradient(ellipse at center,rgba(124,58,237,.5),transparent 70%);filter:blur(18px);z-index:-1}
+
+  /* ---------- glass 3D cards ---------- */
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:16px;margin:6px 0 18px;perspective:1000px}
+  .card{position:relative;background:linear-gradient(160deg,rgba(255,255,255,.09),rgba(255,255,255,.03));border:1px solid rgba(255,255,255,.13);border-radius:22px;padding:24px;backdrop-filter:blur(16px);
+    box-shadow:0 22px 44px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.22);transform-style:preserve-3d;transition:transform .35s cubic-bezier(.22,1,.36,1),box-shadow .35s ease;overflow:hidden}
+  .card::after{content:'';position:absolute;inset:0;background:radial-gradient(420px circle at var(--mx,50%) var(--my,50%),rgba(255,255,255,.13),transparent 45%);opacity:0;transition:opacity .3s;pointer-events:none}
+  .card:hover::after{opacity:1}
+  .card:hover{box-shadow:0 32px 58px rgba(0,0,0,.52),0 0 0 1px rgba(167,139,250,.25),inset 0 1px 0 rgba(255,255,255,.28)}
+  .stat-icon{width:46px;height:46px;border-radius:15px;display:grid;place-items:center;font-size:21px;margin-bottom:14px;transform:translateZ(34px);
+    background:linear-gradient(145deg,#8b5cf6,#2563eb);box-shadow:0 6px 0 #2c0f5e,0 14px 26px rgba(124,58,237,.45),inset 0 1.5px 0 rgba(255,255,255,.5)}
+  .stat-icon.c2{background:linear-gradient(145deg,#22d3ee,#0369a1);box-shadow:0 6px 0 #07354f,0 14px 26px rgba(14,165,233,.42),inset 0 1.5px 0 rgba(255,255,255,.5)}
+  .stat-icon.c3{background:linear-gradient(145deg,#4ade80,#059669);box-shadow:0 6px 0 #064e3b,0 14px 26px rgba(16,185,129,.4),inset 0 1.5px 0 rgba(255,255,255,.5)}
+  .stat-icon.c4{background:linear-gradient(145deg,#fb7185,#be123c);box-shadow:0 6px 0 #5f0f24,0 14px 26px rgba(244,63,94,.4),inset 0 1.5px 0 rgba(255,255,255,.5)}
+  .card .num{font-size:38px;font-weight:800;transform:translateZ(26px);line-height:1}
+  .card .lbl{color:#93a4c9;font-size:12.5px;margin-top:7px;text-transform:uppercase;letter-spacing:1.4px;font-weight:700;transform:translateZ(20px)}
+
+  .cols{display:grid;grid-template-columns:1fr 1.15fr;gap:16px;perspective:1200px}
+  @media(max-width:800px){.cols{grid-template-columns:1fr}}
+  h2{font-size:19px;margin-bottom:8px}
+  .sub{color:#93a4c9;font-size:14px;line-height:1.6}
+  label{display:block;font-size:13px;font-weight:600;color:#aebadd;margin:15px 0 7px}
+  input,textarea{width:100%;background:rgba(3,6,16,.55);border:1px solid rgba(255,255,255,.14);border-radius:14px;padding:13px 15px;color:#fff;font-size:15px;outline:none;
+    box-shadow:inset 0 3px 9px rgba(0,0,0,.55),inset 0 -1px 0 rgba(255,255,255,.08);transition:border-color .2s,box-shadow .2s}
+  input:focus,textarea:focus{border-color:#8b5cf6;box-shadow:inset 0 3px 9px rgba(0,0,0,.55),0 0 0 4px rgba(139,92,246,.22),0 0 22px rgba(139,92,246,.3)}
+  input::placeholder,textarea::placeholder{color:#55648c}
+  .msg{margin-top:13px;font-size:14px;min-height:20px;font-weight:600}
+  .ok{color:#4ade80}.err{color:#fb7185}
+  pre{background:rgba(3,6,16,.72);border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:16px;font-size:12.5px;line-height:1.6;overflow-x:auto;color:#7dd3fc;white-space:pre-wrap;word-break:break-word;box-shadow:inset 0 4px 14px rgba(0,0,0,.6)}
+  .feat{display:grid;grid-template-columns:repeat(auto-fit,minmax(225px,1fr));gap:16px;margin-top:16px;perspective:1000px}
+  .feat .card h3{font-size:16.5px;margin-bottom:8px;transform:translateZ(24px)}
+  .feat .card p{color:#93a4c9;font-size:14px;line-height:1.6;transform:translateZ(16px)}
+  footer{text-align:center;color:#5b6a92;font-size:13px;margin-top:40px;line-height:1.7}
+
+  /* ---------- scroll reveal ---------- */
+  .reveal{opacity:0;transform:translateY(34px);transition:opacity .8s cubic-bezier(.22,1,.36,1),transform .8s cubic-bezier(.22,1,.36,1)}
+  .reveal.in{opacity:1;transform:translateY(0)}
+  @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.reveal{opacity:1;transform:none}.notif{opacity:1;transform:none}}
+</style>
+</head>
+<body>
+<div class="aurora"><div class="blob b1"></div><div class="blob b2"></div><div class="blob b3"></div></div>
+<div class="grid-overlay"></div>
+
+<div class="wrap">
+  <nav>
+    <div class="logo"><div class="logo-badge">🔔</div>Push<span>Flow</span>&nbsp;Pro</div>
+    <div class="pill"><i></i>Live on Railway</div>
+  </nav>
+
+  <section class="hero">
+    <div>
+      <div class="hero-tag">✦ No Firebase · Fully Yours</div>
+      <h1>Your own <span>push notification</span> service</h1>
+      <p>Send beautiful web push notifications to your users from one dashboard or a simple API — your keys, your data, your server.</p>
+      <div class="hero-cta">
+        <button class="btn3d" id="btnHeroSubscribe"><span>🔔 Enable Notifications</span></button>
+        <button class="btn3d btn-glass" onclick="document.getElementById('compose').scrollIntoView({behavior:'smooth'})"><span>🚀 Send a Push</span></button>
+      </div>
+      <div class="msg" id="heroMsg"></div>
+    </div>
+
+    <div class="phone-scene">
+      <div class="phone">
+        <div class="screen">
+          <div class="notch"></div>
+          <div class="screen-time" id="phoneTime">9:41</div>
+          <div class="screen-date" id="phoneDate">Today</div>
+          <div class="notif">
+            <div class="notif-head"><div class="notif-icon">🔔</div>PushFlow · now</div>
+            <div class="notif-title">Big offer is live! 🎉</div>
+            <div class="notif-body">Tap to grab 50% off — today only.</div>
+          </div>
+          <div class="notif">
+            <div class="notif-head"><div class="notif-icon">⚡</div>PushFlow · 2m</div>
+            <div class="notif-title">New update available</div>
+            <div class="notif-body">Version 2.0 just dropped. See what's new.</div>
+          </div>
+          <div class="notif">
+            <div class="notif-head"><div class="notif-icon">💬</div>PushFlow · 9m</div>
+            <div class="notif-title">You got a reply</div>
+            <div class="notif-body">Someone answered your message.</div>
+          </div>
+        </div>
+        <div class="phone-glow"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="grid reveal">
+    <div class="card tilt"><div class="stat-icon">👥</div><div class="num" id="stSubs">0</div><div class="lbl">Subscribers</div></div>
+    <div class="card tilt"><div class="stat-icon c2">🚀</div><div class="num" id="stCamp">0</div><div class="lbl">Campaigns sent</div></div>
+    <div class="card tilt"><div class="stat-icon c3">✅</div><div class="num" id="stDel">0</div><div class="lbl">Delivered</div></div>
+    <div class="card tilt"><div class="stat-icon c4">⚠️</div><div class="num" id="stFail">0</div><div class="lbl">Failed</div></div>
+  </section>
+
+  <section class="cols">
+    <div class="card tilt reveal" id="testCard">
+      <h2>🔔 Test on this device</h2>
+      <p class="sub">Tap enable, allow notifications, then send yourself a test from the compose panel. It lands right on your screen — like the phone above.</p>
+      <button class="btn3d btn-full" id="btnSubscribe"><span>Enable Notifications</span></button>
+      <button class="btn3d btn-glass btn-full" id="btnUnsubscribe"><span>Disable Notifications</span></button>
+      <div class="msg" id="subMsg"></div>
+    </div>
+
+    <div class="card tilt reveal" id="compose">
+      <h2>🚀 Send notification</h2>
+      <p class="sub">Broadcast to everyone, or target one tag group.</p>
+      <label>Admin password</label>
+      <input type="password" id="adminPass" placeholder="Your ADMIN_PASSWORD">
+      <label>Title *</label>
+      <input id="nTitle" placeholder="Big offer today!">
+      <label>Message</label>
+      <textarea id="nBody" rows="2" placeholder="Tap to see the deal..."></textarea>
+      <label>Open URL on tap</label>
+      <input id="nUrl" placeholder="https://your-site.com/offer">
+      <label>Send only to tag (optional, blank = everyone)</label>
+      <input id="nTag" placeholder="news">
+      <button class="btn3d btn-cyan btn-full" id="btnSend"><span>🚀 Send to Subscribers</span></button>
+      <div class="msg" id="sendMsg"></div>
+    </div>
+  </section>
+
+  <section class="card reveal" style="margin-top:16px">
+    <h2>💻 Add to your website (2 steps)</h2>
+    <p class="sub" style="margin-bottom:12px">1) Copy <b>sw.js</b> from this app to your website root. &nbsp; 2) Add this snippet:</p>
+    <pre id="snippet"></pre>
+    <p class="sub" style="margin:16px 0 12px">Send from any backend / bot with the API:</p>
+    <pre id="apiSnippet"></pre>
+  </section>
+
+  <section class="feat reveal">
+    <div class="card tilt"><div class="stat-icon">📡</div><h3>Broadcast or target</h3><p>Send to everyone, one userId, or a tag group — like Firebase topics.</p></div>
+    <div class="card tilt"><div class="stat-icon c2">🔑</div><h3>Your keys, your data</h3><p>VAPID keys and subscriber list live on your Railway server, not Google's.</p></div>
+    <div class="card tilt"><div class="stat-icon c3">🧹</div><h3>Auto cleanup</h3><p>Dead subscriptions (404/410) are removed automatically after every send.</p></div>
+    <div class="card tilt"><div class="stat-icon c4">📊</div><h3>Delivery report</h3><p>Every send returns delivered / failed counts and is saved in history.</p></div>
+  </section>
+
+  <footer>PushFlow Pro · Web Push (VAPID) · Chrome, Edge, Firefox &amp; Android browsers.<br>iOS Safari needs the site added to Home Screen (16.4+).</footer>
+</div>
+
+<script src="/sdk.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  $('adminPass').value = localStorage.getItem('pf_admin') || '';
+
+  // live phone clock
+  function clock() {
+    const d = new Date();
+    $('phoneTime').textContent = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?[AP]M/i, '');
+    $('phoneDate').textContent = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+  }
+  clock(); setInterval(clock, 20000);
+
+  // count-up numbers (makhon smooth)
+  function countUp(el, target) {
+    const from = parseInt(el.dataset.v || '0', 10);
+    if (from === target) { el.textContent = target; return; }
+    el.dataset.v = target;
+    const t0 = performance.now(), dur = 750;
+    (function step(t) {
+      const p = Math.min((t - t0) / dur, 1), e = 1 - Math.pow(1 - p, 3);
+      el.textContent = Math.round(from + (target - from) * e);
+      if (p < 1) requestAnimationFrame(step);
+    })(t0);
+  }
+  async function loadStats() {
+    try {
+      const s = await fetch('/api/stats').then(r => r.json());
+      countUp($('stSubs'), s.subscribers); countUp($('stCamp'), s.campaigns);
+      countUp($('stDel'), s.delivered); countUp($('stFail'), s.failed);
+    } catch (e) {}
+  }
+  loadStats(); setInterval(loadStats, 15000);
+
+  async function doSubscribe(msgEl) {
+    msgEl.textContent = 'Subscribing...'; msgEl.className = 'msg';
+    try {
+      const r = await PushFlow.subscribe({ tags: ['news'] });
+      if (r && r.ok) { msgEl.textContent = '✅ Subscribed! Now send a test →'; msgEl.className = 'msg ok'; loadStats(); }
+      else { msgEl.textContent = 'Permission not granted.'; msgEl.className = 'msg err'; }
+    } catch (e) { msgEl.textContent = 'Error: ' + e.message; msgEl.className = 'msg err'; }
+  }
+  $('btnSubscribe').onclick = () => doSubscribe($('subMsg'));
+  $('btnHeroSubscribe').onclick = () => doSubscribe($('heroMsg'));
+  $('btnUnsubscribe').onclick = async () => {
+    await PushFlow.unsubscribe();
+    $('subMsg').textContent = 'Notifications disabled on this device.'; $('subMsg').className = 'msg'; loadStats();
+  };
+
+  $('btnSend').onclick = async () => {
+    const pass = $('adminPass').value.trim();
+    localStorage.setItem('pf_admin', pass);
+    if (!$('nTitle').value.trim()) { $('sendMsg').textContent = 'Title is required.'; $('sendMsg').className = 'msg err'; return; }
+    $('btnSend').disabled = true; $('sendMsg').textContent = 'Sending...'; $('sendMsg').className = 'msg';
+    try {
+      const r = await fetch('/api/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-password': pass },
+        body: JSON.stringify({ title: $('nTitle').value.trim(), body: $('nBody').value.trim(), url: $('nUrl').value.trim() || '/', tagFilter: $('nTag').value.trim() || undefined })
+      }).then(x => x.json());
+      if (r.ok) { $('sendMsg').textContent = `✅ Sent: ${r.delivered} delivered, ${r.failed} failed (of ${r.targets})`; $('sendMsg').className = 'msg ok'; }
+      else { $('sendMsg').textContent = '❌ ' + (r.error || 'Failed'); $('sendMsg').className = 'msg err'; }
+    } catch (e) { $('sendMsg').textContent = 'Error: ' + e.message; $('sendMsg').className = 'msg err'; }
+    $('btnSend').disabled = false; loadStats();
+  };
+
+  const origin = location.origin;
+  $('snippet').textContent =
+`<script src="${origin}/sdk.js"><\/script>
+<button onclick="PushFlow.subscribe({ userId: 'user123', tags: ['news'] })">
+  Enable Notifications
+</button>`;
+  $('apiSnippet').textContent =
+`curl -X POST ${origin}/api/send \\
+  -H "Content-Type: application/json" \\
+  -H "x-api-key: YOUR_API_KEY" \\
+  -d '{"title":"Hello!","body":"New update is live","url":"https://your-site.com"}'`;
+
+  // 3D tilt + glare following the mouse (desktop only, touch stays still)
+  if (matchMedia('(hover:hover) and (pointer:fine)').matches) {
+    document.querySelectorAll('.tilt').forEach((card) => {
+      card.addEventListener('mousemove', (e) => {
+        const r = card.getBoundingClientRect();
+        const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+        card.style.setProperty('--mx', (x * 100) + '%');
+        card.style.setProperty('--my', (y * 100) + '%');
+        card.style.transform = `rotateY(${(x - .5) * 9}deg) rotateX(${(.5 - y) * 9}deg) translateY(-4px)`;
+      });
+      card.addEventListener('mouseleave', () => { card.style.transform = ''; });
+    });
+  }
+
+  // scroll reveal
+  const io = new IntersectionObserver((es) => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .12 });
+  document.querySelectorAll('.reveal').forEach(el => io.observe(el));
+</script>
+</body>
+</html>
