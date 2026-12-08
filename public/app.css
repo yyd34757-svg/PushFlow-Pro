@@ -271,3 +271,77 @@
     .screen-time{font-size:34px}
     .side-btn{font-size:11px;padding:9px 9px}
   }
+
+  /* ============================================================
+     v6: ALL 3D + ADVANCED + LAG-FREE
+     ============================================================ */
+  /* lag-free foundations */
+  .card,.btn3d,.phone,.auth-card,.sidebar,.blob{transform:translateZ(0);backface-visibility:hidden}
+  .panel,.feat,.grid{content-visibility:auto;contain-intrinsic-size:auto 300px}
+  html.lite .card,html.lite .auth-card,html.lite .sidebar,html.lite .pill{backdrop-filter:none!important}
+  html.lite .blob{filter:blur(46px);opacity:.38}
+  html.lite .notif{backdrop-filter:none}
+  .anim-paused,.anim-paused *{animation-play-state:paused!important}
+
+  /* 3D typography */
+  .hero h1{text-shadow:0 2px 0 rgba(124,58,237,.35),0 6px 22px rgba(0,0,0,.55)}
+  .auth-card h1,.panel-head h2{text-shadow:0 2px 0 rgba(124,58,237,.3),0 5px 16px rgba(0,0,0,.5)}
+  .logo{transform-style:preserve-3d}
+  .logo-badge{transform:translateZ(26px)}
+
+  /* every card is a 3D stage, children float at depths */
+  .card{transform-style:preserve-3d}
+  .card h2,.card h3{transform:translateZ(30px)}
+  .card .sub,.card p{transform:translateZ(18px)}
+  .card .btn3d{transform:translateZ(36px)}
+  .card .btn3d:hover{transform:translateZ(44px) translateY(-3px)}
+  .card .btn3d:active{transform:translateZ(30px) translateY(5px)}
+  .auth-card{transform-style:preserve-3d}
+  .auth-card>*{transform:translateZ(24px)}
+  .auth-card .auth-logo{transform:translateZ(52px) rotate(-6deg)}
+  .auth-card .btn3d{transform:translateZ(40px)}
+  .auth-card .btn3d:active{transform:translateZ(30px) translateY(5px)}
+
+  /* inputs lift in 3D on focus */
+  input,textarea,select{transition:transform .22s cubic-bezier(.34,1.4,.64,1),border-color .2s,box-shadow .2s}
+  input:focus,textarea:focus,select:focus{transform:translateY(-2px) scale(1.012)}
+  label{transition:color .2s,transform .2s}
+  .kv-row code{transition:transform .2s}
+  .kv-row:hover code{transform:translateY(-1px)}
+
+  /* sidebar + tabs + pills get real depth */
+  .sidebar{transform-style:preserve-3d}
+  .side-btn{transform:translateZ(14px)}
+  .side-btn.active{transform:translateZ(30px)}
+  .tab{transform:translateZ(10px)}
+  .tab.active{transform:translateZ(26px) translateY(-2px)}
+  .pill{box-shadow:0 5px 0 rgba(8,12,28,.8),0 12px 24px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.25)}
+  .avatar{transform:translateZ(30px)}
+  .copy-btn,.mini-btn{transform:translateZ(20px)}
+
+  /* floating 3D shapes in hero */
+  .hero{position:relative}
+  .shape3d{position:absolute;z-index:2;display:grid;place-items:center;border-radius:24px;pointer-events:none;
+    background:linear-gradient(150deg,rgba(255,255,255,.22),rgba(255,255,255,.04));
+    border:1px solid rgba(255,255,255,.3);backdrop-filter:blur(10px);
+    box-shadow:0 26px 48px rgba(0,0,0,.5),inset 0 2px 0 rgba(255,255,255,.5),inset 0 -8px 18px rgba(0,0,0,.25);
+    transform-style:preserve-3d;will-change:transform}
+  .shape3d span{transform:translateZ(34px);filter:drop-shadow(0 8px 10px rgba(0,0,0,.45))}
+  .shape-a{width:76px;height:76px;font-size:34px;top:2%;right:38%;animation:shape-float 5.2s ease-in-out infinite}
+  .shape-b{width:58px;height:58px;font-size:26px;bottom:9%;right:44%;border-radius:50%;animation:shape-float 6.4s ease-in-out infinite reverse}
+  .shape-c{width:64px;height:64px;font-size:29px;top:44%;right:-8px;border-radius:18px;animation:shape-spin 9s ease-in-out infinite}
+  @keyframes shape-float{0%,100%{transform:rotateY(-18deg) rotateX(10deg) translateY(0)}50%{transform:rotateY(16deg) rotateX(-8deg) translateY(-18px)}}
+  @keyframes shape-spin{0%,100%{transform:rotateY(-24deg) rotateX(12deg) translateY(0)}50%{transform:rotateY(24deg) rotateX(-10deg) translateY(-13px)}}
+  @media(max-width:860px){
+    .shape-a{width:54px;height:54px;font-size:24px;top:-6px;right:4%}
+    .shape-b{display:none}
+    .shape-c{width:46px;height:46px;font-size:21px;top:auto;bottom:38%;right:2%}
+  }
+
+  /* live pulse when a stat changes */
+  .num.pulse{animation:num-pulse .7s cubic-bezier(.34,1.6,.64,1)}
+  @keyframes num-pulse{0%{transform:translateZ(26px) scale(1)}40%{transform:translateZ(48px) scale(1.22);color:#7dd3fc}100%{transform:translateZ(26px) scale(1)}}
+
+  /* page entrance */
+  .wrap{animation:page-in .65s cubic-bezier(.22,1,.36,1)}
+  @keyframes page-in{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
