@@ -13,6 +13,11 @@ services:
         generateValue: true
       - key: API_KEY
         generateValue: true
+      - key: SESSION_SECRET
+        generateValue: true
+      # Permanent Postgres (e.g. free Neon database) — data survives redeploys.
+      - key: DATABASE_URL
+        sync: false
       - key: VAPID_SUBJECT
         value: mailto:admin@example.com
       # Set these two manually in Render > Environment (generate with

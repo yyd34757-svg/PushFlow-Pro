@@ -1,10 +1,13 @@
-// PushFlow Pro client SDK
+// PushFlow Pro client SDK v2
 // Usage on any website (host sw.js at that site's root first):
-//   <script src="https://YOUR-RAILWAY-APP.up.railway.app/sdk.js"></script>
-//   <button onclick="PushFlow.subscribe({ userId: 'user123', tags: ['news'] })">Enable Notifications</button>
+//   <script src="https://YOUR-PUSHFLOW-APP.onrender.com/sdk.js"></script>
+//   <button onclick="PushFlow.subscribe({ projectId: 'app_xxxx', userId: 'user123', tags: ['news'] })">
+//     Enable Notifications
+//   </button>
 (function () {
   const script = document.currentScript;
   const SERVER = script ? new URL(script.src).origin : location.origin;
+  let defaultProjectId = null;
 
   function urlBase64ToUint8Array(base64String) {
     const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
@@ -13,7 +16,11 @@
     return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
   }
 
+  function init(opts = {}) { defaultProjectId = opts.projectId || null; }
+
   async function subscribe(opts = {}) {
+    const projectId = opts.projectId || defaultProjectId;
+    if (!projectId) { alert('PushFlow: projectId is required (get it from your dashboard).'); return null; }
     if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
       alert('Push notifications are not supported in this browser.');
       return null;
@@ -31,25 +38,25 @@
         applicationServerKey: urlBase64ToUint8Array(keyRes.publicKey),
       });
     }
-    const res = await fetch(SERVER + '/api/subscribe', {
+    return fetch(SERVER + '/api/subscribe', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subscription: sub, userId: opts.userId || null, tags: opts.tags || [] }),
+      body: JSON.stringify({ projectId, subscription: sub, userId: opts.userId || null, tags: opts.tags || [] }),
     }).then((r) => r.json());
-    return res;
   }
 
-  async function unsubscribe() {
+  async function unsubscribe(opts = {}) {
+    const projectId = opts.projectId || defaultProjectId;
     const reg = await navigator.serviceWorker.getRegistration();
     const sub = reg && (await reg.pushManager.getSubscription());
     if (!sub) return { ok: true, removed: 0 };
     await fetch(SERVER + '/api/unsubscribe', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ endpoint: sub.endpoint }),
+      body: JSON.stringify({ projectId, endpoint: sub.endpoint }),
     });
     await sub.unsubscribe();
     return { ok: true };
   }
 
-  window.PushFlow = { subscribe, unsubscribe, server: SERVER };
+  window.PushFlow = { init, subscribe, unsubscribe, server: SERVER };
 })();

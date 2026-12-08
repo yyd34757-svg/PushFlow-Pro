@@ -1,1 +1,20 @@
-{"dependencies":{"express":"^4.19.2","web-push":"^3.6.7"},"description":"Your own Firebase-style Web Push notification service — deploy on Railway","engines":{"node":">=18"},"main":"server.js","name":"pushflow-pro","scripts":{"dev":"node server.js","generate-vapid":"node -e \"const w=require('web-push');const k=w.generateVAPIDKeys();console.log('VAPID_PUBLIC_KEY='+k.publicKey);console.log('VAPID_PRIVATE_KEY='+k.privateKey)\"","start":"node server.js"},"version":"1.0.0"}
+{
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "express": "^4.19.2",
+    "pg": "^8.13.1",
+    "web-push": "^3.6.7"
+  },
+  "description": "Firebase-style push notification platform: accounts, apps, API keys, persistent database",
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "server.js",
+  "name": "pushflow-pro",
+  "scripts": {
+    "dev": "node server.js",
+    "generate-vapid": "node -e \"const w=require('web-push');const k=w.generateVAPIDKeys();console.log('VAPID_PUBLIC_KEY='+k.publicKey);console.log('VAPID_PRIVATE_KEY='+k.privateKey)\"",
+    "start": "node server.js"
+  },
+  "version": "2.0.0"
+}
