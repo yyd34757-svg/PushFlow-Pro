@@ -61,5 +61,6 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Enter') signup(); });
   fetch('/api/auth/me').then(r => r.json()).then(r => { if (r.ok) location.href = '/dashboard'; }).catch(() => {});
 </script>
+<script src="/live3d.js"></script>
 </body>
 </html>
