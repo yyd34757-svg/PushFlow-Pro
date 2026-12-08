@@ -32,7 +32,7 @@ webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@example.com',
 // ============================================================
 const USE_PG = !!process.env.DATABASE_URL;
 let pool = null;
-let jsonDb = { users: [], projects: [], subscriptions: [], history: [] };
+let jsonDb = { users: [], projects: [], subscriptions: [], history: [], devices: [] };
 
 function saveJson() { fs.writeFileSync(DB_FILE, JSON.stringify(jsonDb, null, 2)); }
 
@@ -76,6 +76,12 @@ async function initDb() {
         id TEXT PRIMARY KEY, project_id TEXT, title TEXT, body TEXT, url TEXT,
         targets INT DEFAULT 0, delivered INT DEFAULT 0, failed INT DEFAULT 0,
         created_at TIMESTAMPTZ DEFAULT now())`);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS devices (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, token TEXT NOT NULL,
+        platform TEXT DEFAULT 'android', user_id TEXT, tags JSONB DEFAULT '[]',
+        created_at TIMESTAMPTZ DEFAULT now(), UNIQUE(project_id, token))`);
+    await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS fcm_service_account TEXT`);
     console.log('[PushFlow] Database: Postgres (persistent)');
   } else {
     if (fs.existsSync(DB_FILE)) {
@@ -124,11 +130,13 @@ const store = {
   async deleteProject(id) {
     if (USE_PG) {
       await pool.query('DELETE FROM subscriptions WHERE project_id=$1', [id]);
+      await pool.query('DELETE FROM devices WHERE project_id=$1', [id]);
       await pool.query('DELETE FROM history WHERE project_id=$1', [id]);
       await pool.query('DELETE FROM projects WHERE id=$1', [id]);
     } else {
       jsonDb.projects = jsonDb.projects.filter(p => p.id !== id);
       jsonDb.subscriptions = jsonDb.subscriptions.filter(s => s.projectId !== id);
+      jsonDb.devices = (jsonDb.devices || []).filter(d => d.projectId !== id);
       jsonDb.history = jsonDb.history.filter(h => h.projectId !== id);
       saveJson();
     }
@@ -181,12 +189,48 @@ const store = {
     }
     return jsonDb.history.filter(h => !projectId || h.projectId === projectId).slice(0, limit);
   },
+  async setProjectFcm(id, serviceAccountJson) {
+    if (USE_PG) await pool.query('UPDATE projects SET fcm_service_account=$1 WHERE id=$2', [serviceAccountJson, id]);
+    else { const p = jsonDb.projects.find(p => p.id === id); if (p) p.fcmServiceAccount = serviceAccountJson; saveJson(); }
+  },
+  async upsertDevice(d) {
+    if (USE_PG) {
+      await pool.query(
+        `INSERT INTO devices(id,project_id,token,platform,user_id,tags) VALUES($1,$2,$3,$4,$5,$6)
+         ON CONFLICT(project_id,token) DO UPDATE SET platform=$4, user_id=COALESCE($5,devices.user_id), tags=$6`,
+        [d.id, d.projectId, d.token, d.platform, d.userId, JSON.stringify(d.tags || [])]);
+    } else {
+      const ex = jsonDb.devices.find(x => x.projectId === d.projectId && x.token === d.token);
+      if (ex) { ex.platform = d.platform; if (d.userId) ex.userId = d.userId; ex.tags = d.tags || []; }
+      else jsonDb.devices.push(d);
+      saveJson();
+    }
+  },
+  async devices(projectId) {
+    if (USE_PG) {
+      const r = await pool.query('SELECT * FROM devices WHERE project_id=$1 ORDER BY created_at DESC', [projectId]);
+      return r.rows.map(x => ({ id: x.id, projectId: x.project_id, token: x.token, platform: x.platform, userId: x.user_id, tags: x.tags || [], createdAt: x.created_at }));
+    }
+    return (jsonDb.devices || []).filter(d => d.projectId === projectId);
+  },
+  async deleteDevice(projectId, token) {
+    if (USE_PG) { const r = await pool.query('DELETE FROM devices WHERE project_id=$1 AND token=$2 RETURNING id', [projectId, token]); return r.rows.length; }
+    const before = (jsonDb.devices || []).length;
+    jsonDb.devices = (jsonDb.devices || []).filter(d => !(d.projectId === projectId && d.token === token));
+    saveJson(); return before - jsonDb.devices.length;
+  },
+  async deleteDeadDevices(projectId, tokens) {
+    if (!tokens.length) return;
+    if (USE_PG) await pool.query('DELETE FROM devices WHERE project_id=$1 AND token = ANY($2)', [projectId, tokens]);
+    else { jsonDb.devices = (jsonDb.devices || []).filter(d => !(d.projectId === projectId && tokens.includes(d.token))); saveJson(); }
+  },
   async counts() {
     if (USE_PG) {
       const r = await pool.query(`SELECT
         (SELECT COUNT(*) FROM users)::int AS users,
         (SELECT COUNT(*) FROM projects)::int AS projects,
         (SELECT COUNT(*) FROM subscriptions)::int AS subscribers,
+        (SELECT COUNT(*) FROM devices)::int AS devices,
         (SELECT COUNT(*) FROM history)::int AS campaigns,
         (SELECT COALESCE(SUM(delivered),0) FROM history)::int AS delivered,
         (SELECT COALESCE(SUM(failed),0) FROM history)::int AS failed`);
@@ -194,13 +238,14 @@ const store = {
     }
     return {
       users: jsonDb.users.length, projects: jsonDb.projects.length,
-      subscribers: jsonDb.subscriptions.length, campaigns: jsonDb.history.length,
+      subscribers: jsonDb.subscriptions.length, devices: (jsonDb.devices || []).length, campaigns: jsonDb.history.length,
       delivered: jsonDb.history.reduce((a, h) => a + (h.delivered || 0), 0),
       failed: jsonDb.history.reduce((a, h) => a + (h.failed || 0), 0),
     };
   },
 };
-function mapProject(x) { return { id: x.id, ownerId: x.owner_id, name: x.name, platform: x.platform, apiKey: x.api_key, createdAt: x.created_at }; }
+function mapProject(x) { return { id: x.id, ownerId: x.owner_id, name: x.name, platform: x.platform, apiKey: x.api_key, createdAt: x.created_at, fcmConnected: !!x.fcm_service_account, _fcm: x.fcm_service_account || null }; }
+function publicProject(p) { if (!p) return p; const { _fcm, fcmServiceAccount, ...rest } = p; return { ...rest, fcmConnected: !!(p._fcm || p.fcmServiceAccount) }; }
 
 // ---------- helpers ----------
 const uid = () => crypto.randomUUID();
@@ -278,7 +323,7 @@ app.post('/api/auth/signup', rateLimit, wrap(async (req, res) => {
   const user = await store.createUser({ id: uid(), name, email, salt, passHash: hashPassword(password, salt) });
   const project = await store.createProject({ id: 'app_' + crypto.randomBytes(8).toString('hex'), ownerId: user.id, name: 'My First App', platform: 'web', apiKey: newApiKey() });
   setAuthCookie(res, user.id);
-  res.json({ ok: true, user: { id: user.id, name, email }, token: makeToken(user.id), project });
+  res.json({ ok: true, user: { id: user.id, name, email }, token: makeToken(user.id), project: publicProject(project) });
 }));
 
 app.post('/api/auth/login', rateLimit, wrap(async (req, res) => {
@@ -304,7 +349,8 @@ app.get('/api/projects', requireAuth, wrap(async (req, res) => {
   const withCounts = [];
   for (const p of projects) {
     const subs = await store.subscriptions(p.id);
-    withCounts.push({ ...p, subscribers: subs.length });
+    const devs = await store.devices(p.id);
+    withCounts.push({ ...publicProject(p), subscribers: subs.length, devices: devs.length });
   }
   res.json({ ok: true, projects: withCounts });
 }));
@@ -314,7 +360,7 @@ app.post('/api/projects', requireAuth, wrap(async (req, res) => {
   const platform = ['web', 'android', 'ios', 'other'].includes(req.body.platform) ? req.body.platform : 'web';
   if (!name) return res.status(400).json({ ok: false, error: 'App name is required' });
   const project = await store.createProject({ id: 'app_' + crypto.randomBytes(8).toString('hex'), ownerId: req.user.id, name, platform, apiKey: newApiKey() });
-  res.json({ ok: true, project: { ...project, subscribers: 0 } });
+  res.json({ ok: true, project: { ...publicProject(project), subscribers: 0, devices: 0 } });
 }));
 
 async function ownProject(req, res) {
@@ -336,9 +382,10 @@ app.post('/api/projects/:id/regenerate-key', requireAuth, wrap(async (req, res) 
 app.get('/api/projects/:id/stats', requireAuth, wrap(async (req, res) => {
   const p = await ownProject(req, res); if (!p) return;
   const subs = await store.subscriptions(p.id);
+  const devs = await store.devices(p.id);
   const hist = await store.history(p.id, 100);
   res.json({
-    ok: true, subscribers: subs.length, campaigns: hist.length,
+    ok: true, subscribers: subs.length, devices: devs.length, fcmConnected: !!(p._fcm || p.fcmServiceAccount), campaigns: hist.length,
     delivered: hist.reduce((a, h) => a + (h.delivered || 0), 0),
     failed: hist.reduce((a, h) => a + (h.failed || 0), 0),
     history: hist.slice(0, 20),
@@ -380,6 +427,107 @@ app.post('/api/unsubscribe', wrap(async (req, res) => {
   res.json({ ok: true, removed });
 }));
 
+
+// ============================================================
+// Real FCM (Firebase Cloud Messaging) — sends into native
+// Android/iOS apps through Google's own channel, using the
+// app owner's Firebase service account. This is the ONLY way
+// native apps can receive push; PushFlow manages it for you.
+// ============================================================
+const fcmTokenCache = new Map(); // client_email -> {token, exp}
+async function fcmAccessToken(sa) {
+  const cached = fcmTokenCache.get(sa.client_email);
+  if (cached && cached.exp > Date.now() + 60000) return cached.token;
+  const now = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+  const claims = Buffer.from(JSON.stringify({
+    iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
+  })).toString('base64url');
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(header + '.' + claims);
+  const jwt = header + '.' + claims + '.' + signer.sign(sa.private_key).toString('base64url');
+  const r = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }), signal: AbortSignal.timeout(20000),
+  }).then(x => x.json());
+  if (!r.access_token) throw new Error('FCM auth failed: ' + (r.error_description || r.error || 'unknown'));
+  fcmTokenCache.set(sa.client_email, { token: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 });
+  return r.access_token;
+}
+async function sendFcm(project, devices, msg) {
+  const raw = project._fcm || project.fcmServiceAccount;
+  if (!raw || !devices.length) return { delivered: 0, failed: 0, dead: [], skipped: devices.length };
+  let sa;
+  try { sa = JSON.parse(raw); } catch { return { delivered: 0, failed: devices.length, dead: [], error: 'Saved Firebase key is not valid JSON' }; }
+  let accessToken;
+  try { accessToken = await fcmAccessToken(sa); }
+  catch (e) { return { delivered: 0, failed: devices.length, dead: [], error: e.message }; }
+  let delivered = 0, failed = 0; const dead = [];
+  await Promise.all(devices.map(async (d) => {
+    try {
+      const r = await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken }, signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({ message: {
+          token: d.token,
+          notification: { title: msg.title, body: msg.body || '' },
+          data: { url: msg.url || '/', title: msg.title, body: msg.body || '' },
+          android: { priority: 'high', notification: { sound: 'default', click_action: 'FLUTTER_NOTIFICATION_CLICK' } },
+          apns: { payload: { aps: { sound: 'default' } } },
+        } }),
+      });
+      if (r.ok) delivered++;
+      else {
+        failed++;
+        const err = await r.json().catch(() => ({}));
+        const status = err && err.error && err.error.status;
+        if (status === 'UNREGISTERED' || status === 'INVALID_ARGUMENT') dead.push(d.token);
+      }
+    } catch { failed++; }
+  }));
+  return { delivered, failed, dead, skipped: 0 };
+}
+
+// Save / remove the Firebase service account for an app (dashboard)
+app.post('/api/projects/:id/fcm', requireAuth, wrap(async (req, res) => {
+  const p = await ownProject(req, res); if (!p) return;
+  const raw = req.body.serviceAccount;
+  if (!raw) { await store.setProjectFcm(p.id, null); return res.json({ ok: true, fcmConnected: false }); }
+  let sa;
+  try { sa = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return res.status(400).json({ ok: false, error: 'That is not valid JSON. Paste the full service account file.' }); }
+  if (!sa.project_id || !sa.client_email || !sa.private_key) {
+    return res.status(400).json({ ok: false, error: 'Missing project_id / client_email / private_key — download it from Firebase Console > Project settings > Service accounts > Generate new private key.' });
+  }
+  // verify the key really works before saving
+  try { await fcmAccessToken(sa); }
+  catch (e) { return res.status(400).json({ ok: false, error: 'Firebase rejected this key: ' + e.message }); }
+  await store.setProjectFcm(p.id, JSON.stringify(sa));
+  res.json({ ok: true, fcmConnected: true, firebaseProject: sa.project_id });
+}));
+
+// Register a native app device token (called from Android/iOS app)
+app.post('/api/devices', wrap(async (req, res) => {
+  const project = await resolveProject(req);
+  if (!project) return res.status(400).json({ ok: false, error: 'projectId is required (get it from your PushFlow dashboard)' });
+  const token = String(req.body.token || '').trim();
+  if (!token) return res.status(400).json({ ok: false, error: 'token is required (the FCM registration token from your app)' });
+  await store.upsertDevice({
+    id: uid(), projectId: project.id, token,
+    platform: ['android', 'ios'].includes(req.body.platform) ? req.body.platform : 'android',
+    userId: req.body.userId ? String(req.body.userId) : null,
+    tags: Array.isArray(req.body.tags) ? req.body.tags : [],
+  });
+  const devs = await store.devices(project.id);
+  res.json({ ok: true, project: project.name, devices: devs.length });
+}));
+app.post('/api/devices/unregister', wrap(async (req, res) => {
+  const project = await resolveProject(req);
+  if (!project) return res.status(400).json({ ok: false, error: 'projectId is required' });
+  const removed = await store.deleteDevice(project.id, String(req.body.token || ''));
+  res.json({ ok: true, removed });
+}));
+
 // ---------- send ----------
 // Auth: x-api-key (any app/backend) OR logged-in dashboard session + projectId
 // OR legacy x-admin-password (broadcast to every app).
@@ -417,7 +565,19 @@ app.post('/api/send', wrap(async (req, res) => {
   let removedDead = 0;
   for (const [pid, eps] of Object.entries(deadByProject)) { await store.deleteDead(pid, eps); removedDead += eps.length; }
 
-  const record = { id: uid(), projectId: project ? project.id : null, title, body: body || '', url: url || '/', targets: targets.length, delivered, failed, removedDead, at: new Date().toISOString() };
+  // Native app devices via real FCM
+  let fcm = { delivered: 0, failed: 0, skipped: 0 };
+  if (project) {
+    let devs = await store.devices(project.id);
+    if (userId) devs = devs.filter(d => d.userId === String(userId));
+    if (tagFilter) devs = devs.filter(d => (d.tags || []).includes(tagFilter));
+    fcm = await sendFcm(project, devs, { title, body, url });
+    delivered += fcm.delivered; failed += fcm.failed;
+    if (fcm.dead && fcm.dead.length) { await store.deleteDeadDevices(project.id, fcm.dead); removedDead += fcm.dead.length; }
+    targets = targets.concat(devs);
+  }
+
+  const record = { id: uid(), projectId: project ? project.id : null, title, body: body || '', url: url || '/', targets: targets.length, delivered, failed, removedDead, fcmDelivered: fcm.delivered, fcmSkipped: fcm.skipped || 0, fcmError: fcm.error || undefined, at: new Date().toISOString() };
   await store.addHistory(record);
   res.json({ ok: true, ...record });
 }));

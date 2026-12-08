@@ -40,6 +40,7 @@
           <div class="card tilt"><div class="stat-icon c2">🚀</div><div class="num" id="ovCamp">0</div><div class="lbl">Campaigns</div></div>
           <div class="card tilt"><div class="stat-icon c3">✅</div><div class="num" id="ovDel">0</div><div class="lbl">Delivered</div></div>
           <div class="card tilt"><div class="stat-icon c4">⚠️</div><div class="num" id="ovFail">0</div><div class="lbl">Failed</div></div>
+          <div class="card tilt"><div class="stat-icon c2">📱</div><div class="num" id="ovDevices">0</div><div class="lbl">App devices (FCM)</div></div>
         </div>
         <div class="cols">
           <div class="card">
@@ -135,13 +136,12 @@
         </div>
 
         <div class="card conn-tab" id="tab-mobile" style="display:none">
-          <h2>Android / iOS apps</h2>
-          <p class="sub" style="line-height:1.75">
-            PushFlow delivers <b>web push</b> — it works in Chrome/Android browsers and installed web apps (PWA).
-            For a native Android/iOS app, open your website inside the app (WebView/PWA) and use the Website tab,
-            or call the REST API from your app server to trigger sends.<br><br>
-            ⚠️ Honest note: no service except Google/Apple can push directly into a native app binary —
-            that channel is locked to FCM/APNs. Anyone promising otherwise is faking it.
+          <h2>📱 Android app — real FCM push</h2>
+          <p class="sub" style="line-height:1.8">
+            <b>Step 1:</b> <a href="https://console.firebase.google.com" target="_blank">Firebase Console</a> → create project → add your Android app (package name) → download <b>google-services.json</b> into your app folder.<br>
+            <b>Step 2:</b> Firebase Console → Project settings → <b>Service accounts</b> → Generate new private key → paste that JSON in <b>My Apps</b> → Connect FCM.<br>
+            <b>Step 3:</b> Add Firebase Messaging to your app and register the device token with PushFlow (code below).<br>
+            <b>Step 4:</b> Send from PushFlow dashboard/API — it arrives in your app through Google FCM, exactly like Firebase. 🔥
           </p>
           <pre id="mobileSnippet" style="margin-top:14px"></pre>
           <div class="row-btns"><button class="copy-btn" style="padding:11px 18px" data-copy="mobileSnippet">Copy code</button></div>
@@ -206,12 +206,17 @@
       <div class="card app-card">
         <div class="plat">${platIcon[p.platform] || '📱 App'}</div>
         <h2 style="margin-bottom:2px">${esc(p.name)}</h2>
-        <p class="sub">👥 ${p.subscribers} subscriber${p.subscribers === 1 ? '' : 's'}</p>
+        <p class="sub">👥 ${p.subscribers} web subscriber${p.subscribers === 1 ? '' : 's'} · 📱 ${p.devices || 0} app device${(p.devices||0) === 1 ? '' : 's'}</p>
+        <p class="sub" style="margin-top:6px">${p.fcmConnected ? '🟢 <b>FCM connected</b> — native app push is ON' : '⚪ FCM not connected — native app push is off'}</p>
         <div class="kv"><label>Project ID</label>
           <div class="kv-row"><code>${p.id}</code><button class="copy-btn" onclick="copyText('${p.id}','Project ID copied')">Copy</button></div></div>
         <div class="kv"><label>API key (keep secret)</label>
           <div class="kv-row"><code>${p.apiKey.slice(0, 18)}••••••••</code><button class="copy-btn" onclick="copyText('${p.apiKey}','API key copied')">Copy</button></div></div>
+        <div class="kv"><label>🔥 Firebase service account JSON (for FCM app push)</label>
+          <textarea id="fcm-${p.id}" rows="3" placeholder='Paste the full JSON from Firebase Console → Project settings → Service accounts → Generate new private key'></textarea></div>
         <div class="row-btns">
+          <button class="mini-btn" onclick="saveFcm('${p.id}')">🔥 Connect FCM</button>
+          ${p.fcmConnected ? `<button class="mini-btn danger" onclick="removeFcm('${p.id}')">Disconnect FCM</button>` : ''}
           <button class="mini-btn" onclick="regenKey('${p.id}')">↻ New API key</button>
           <button class="mini-btn danger" onclick="deleteApp('${p.id}','${esc(p.name)}')">🗑 Delete app</button>
         </div>
@@ -227,7 +232,7 @@
     if (!pid) return;
     const s = await api('/api/projects/' + pid + '/stats');
     $('ovSubs').textContent = s.subscribers; $('ovCamp').textContent = s.campaigns;
-    $('ovDel').textContent = s.delivered; $('ovFail').textContent = s.failed;
+    $('ovDel').textContent = s.delivered; $('ovFail').textContent = s.failed; $('ovDevices').textContent = s.devices || 0;
     const hist = (s.history || []).slice(0, 12).reverse();
     const max = Math.max(1, ...hist.map(h => h.delivered || 0));
     $('chart').innerHTML = hist.map(h => `<div class="bar" title="${esc(h.title)}: ${h.delivered} delivered" style="height:${Math.max(8, (h.delivered / max) * 100)}%"></div>`).join('');
@@ -255,12 +260,29 @@
   -H "x-api-key: ${p.apiKey}" \\
   -d '{"title":"Hello!","body":"New update is live","url":"https://your-site.com"}'`;
     $('mobileSnippet').textContent =
-`// From your app server (Node example):
-await fetch("${origin}/api/send", {
-  method: "POST",
-  headers: { "Content-Type": "application/json", "x-api-key": "${p.apiKey}" },
-  body: JSON.stringify({ title: "Hello!", body: "New update", userId: "user123" })
-});`;
+`// 1) build.gradle (app):  implementation("com.google.firebase:firebase-messaging:24.0.0")
+//    + google-services.json in the app folder, google-services plugin applied.
+
+// 2) Register this device with PushFlow (Kotlin):
+FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+    val json = JSONObject()
+        .put("projectId", "${p.id}")
+        .put("token", token)
+        .put("platform", "android")
+        .put("userId", "user123")          // optional
+        .put("tags", JSONArray(listOf("news"))) // optional
+    Thread {
+        val conn = URL("${origin}/api/devices").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.doOutput = true
+        conn.outputStream.write(json.toString().toByteArray())
+        conn.inputStream.bufferedReader().readText()
+    }.start()
+}
+
+// 3) Receive: extend FirebaseMessagingService, onMessageReceived()
+//    shows the notification. Then send from PushFlow dashboard! 🔥`;
   }
 
   $('btnCreateApp').onclick = async () => {
@@ -271,6 +293,19 @@ await fetch("${origin}/api/send", {
     $('btnCreateApp').disabled = false;
     if (r.ok) { $('newAppName').value = ''; $('appMsg').textContent = '🎉 App created! Copy its Project ID + API key below.'; $('appMsg').className = 'msg ok'; toast('🎉 ' + name + ' created'); loadProjects(); }
     else { $('appMsg').textContent = '❌ ' + (r.error || 'Failed'); $('appMsg').className = 'msg err'; }
+  };
+  window.saveFcm = async (id) => {
+    const raw = $('fcm-' + id).value.trim();
+    if (!raw) { toast('Paste the Firebase service account JSON first'); return; }
+    toast('Checking Firebase key...');
+    const r = await api('/api/projects/' + id + '/fcm', { method: 'POST', body: JSON.stringify({ serviceAccount: raw }) });
+    if (r.ok) { toast('🔥 FCM connected: ' + r.firebaseProject); loadProjects(); }
+    else toast('❌ ' + (r.error || 'Failed'));
+  };
+  window.removeFcm = async (id) => {
+    if (!confirm('Disconnect FCM from this app? Native app push will stop.')) return;
+    await api('/api/projects/' + id + '/fcm', { method: 'POST', body: JSON.stringify({ serviceAccount: null }) });
+    toast('FCM disconnected'); loadProjects();
   };
   window.regenKey = async (id) => {
     if (!confirm('Create a new API key? The old key stops working immediately.')) return;
