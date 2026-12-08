@@ -32,7 +32,7 @@ webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@example.com',
 // ============================================================
 const USE_PG = !!process.env.DATABASE_URL;
 let pool = null;
-let jsonDb = { users: [], projects: [], subscriptions: [], history: [], devices: [] };
+let jsonDb = { users: [], projects: [], subscriptions: [], history: [], devices: [], pending: [] };
 
 function saveJson() { fs.writeFileSync(DB_FILE, JSON.stringify(jsonDb, null, 2)); }
 
@@ -82,6 +82,10 @@ async function initDb() {
         platform TEXT DEFAULT 'android', user_id TEXT, tags JSONB DEFAULT '[]',
         created_at TIMESTAMPTZ DEFAULT now(), UNIQUE(project_id, token))`);
     await pool.query(`ALTER TABLE projects ADD COLUMN IF NOT EXISTS fcm_service_account TEXT`);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS pending_messages (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, device_token TEXT NOT NULL,
+        title TEXT, body TEXT, url TEXT, created_at TIMESTAMPTZ DEFAULT now())`);
     console.log('[PushFlow] Database: Postgres (persistent)');
   } else {
     if (fs.existsSync(DB_FILE)) {
@@ -223,6 +227,23 @@ const store = {
     if (!tokens.length) return;
     if (USE_PG) await pool.query('DELETE FROM devices WHERE project_id=$1 AND token = ANY($2)', [projectId, tokens]);
     else { jsonDb.devices = (jsonDb.devices || []).filter(d => !(d.projectId === projectId && tokens.includes(d.token))); saveJson(); }
+  },
+  async queueMessage(m) {
+    if (USE_PG) await pool.query('INSERT INTO pending_messages(id,project_id,device_token,title,body,url) VALUES($1,$2,$3,$4,$5,$6)',
+      [m.id, m.projectId, m.deviceToken, m.title, m.body, m.url]);
+    else { (jsonDb.pending = jsonDb.pending || []).push(m); saveJson(); }
+  },
+  async pendingFor(projectId, token) {
+    if (USE_PG) {
+      const r = await pool.query('SELECT * FROM pending_messages WHERE project_id=$1 AND device_token=$2 ORDER BY created_at', [projectId, token]);
+      return r.rows.map(x => ({ id: x.id, title: x.title, body: x.body, url: x.url }));
+    }
+    return (jsonDb.pending || []).filter(m => m.projectId === projectId && m.deviceToken === token);
+  },
+  async clearPending(ids) {
+    if (!ids.length) return;
+    if (USE_PG) await pool.query('DELETE FROM pending_messages WHERE id = ANY($1)', [ids]);
+    else { jsonDb.pending = (jsonDb.pending || []).filter(m => !ids.includes(m.id)); saveJson(); }
   },
   async counts() {
     if (USE_PG) {
@@ -428,6 +449,77 @@ app.post('/api/unsubscribe', wrap(async (req, res) => {
 }));
 
 
+
+// ============================================================
+// PushFlow OWN push channel — no third party at all.
+// The app keeps a WebSocket to this server (foreground service
+// on Android). Online devices get the push instantly; offline
+// devices get it queued in the database and delivered the
+// moment they reconnect. No Google, no Firebase, no middleman.
+// ============================================================
+const nativeSockets = new Map(); // "projectId:token" -> ws
+app.post('/api/devices/native', wrap(async (req, res) => {
+  const project = await resolveProject(req);
+  if (!project) return res.status(400).json({ ok: false, error: 'projectId is required (get it from your PushFlow dashboard)' });
+  const deviceToken = 'pf_dev_' + crypto.randomBytes(24).toString('hex');
+  await store.upsertDevice({
+    id: uid(), projectId: project.id, token: deviceToken,
+    platform: (req.body.platform === 'ios' ? 'ios' : 'android') + '-native',
+    userId: req.body.userId ? String(req.body.userId) : null,
+    tags: Array.isArray(req.body.tags) ? req.body.tags : [],
+  });
+  res.json({ ok: true, project: project.name, deviceToken, wsPath: '/ws' });
+}));
+
+async function deliverNative(project, devices, msg) {
+  let delivered = 0, queued = 0;
+  for (const d of devices) {
+    const ws = nativeSockets.get(project.id + ':' + d.token);
+    if (ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({ type: 'push', title: msg.title, body: msg.body || '', url: msg.url || '/', at: new Date().toISOString() }));
+      delivered++;
+    } else {
+      await store.queueMessage({ id: uid(), projectId: project.id, deviceToken: d.token, title: msg.title, body: msg.body || '', url: msg.url || '/' });
+      queued++;
+    }
+  }
+  return { delivered, queued };
+}
+
+function attachWebSocket(server) {
+  const { WebSocketServer } = require('ws');
+  const wss = new WebSocketServer({ server, path: '/ws' });
+  wss.on('connection', async (ws, req) => {
+    try {
+      const u = new URL(req.url, 'http://localhost');
+      const projectId = u.searchParams.get('projectId');
+      const token = u.searchParams.get('token');
+      const devs = projectId ? await store.devices(projectId) : [];
+      const device = devs.find(d => d.token === token && String(d.platform).endsWith('-native'));
+      if (!device) { ws.close(4401, 'unknown device'); return; }
+      const key = projectId + ':' + token;
+      const old = nativeSockets.get(key);
+      if (old && old !== ws) try { old.close(4400, 'replaced'); } catch {}
+      nativeSockets.set(key, ws);
+      ws.isAlive = true;
+      ws.on('pong', () => { ws.isAlive = true; });
+      ws.on('close', () => { if (nativeSockets.get(key) === ws) nativeSockets.delete(key); });
+      ws.send(JSON.stringify({ type: 'connected', project: projectId }));
+      const pending = await store.pendingFor(projectId, token);
+      for (const m of pending) ws.send(JSON.stringify({ type: 'push', title: m.title, body: m.body, url: m.url, queued: true }));
+      if (pending.length) await store.clearPending(pending.map(m => m.id));
+    } catch (e) { try { ws.close(4500, 'error'); } catch {} }
+  });
+  setInterval(() => {
+    for (const ws of wss.clients) {
+      if (!ws.isAlive) { try { ws.terminate(); } catch {} continue; }
+      ws.isAlive = false;
+      try { ws.ping(); } catch {}
+    }
+  }, 30000).unref();
+  console.log('[PushFlow] Own push WebSocket ready at /ws');
+}
+
 // ============================================================
 // Real FCM (Firebase Cloud Messaging) — sends into native
 // Android/iOS apps through Google's own channel, using the
@@ -567,17 +659,22 @@ app.post('/api/send', wrap(async (req, res) => {
 
   // Native app devices via real FCM
   let fcm = { delivered: 0, failed: 0, skipped: 0 };
+  let native = { delivered: 0, queued: 0 };
   if (project) {
     let devs = await store.devices(project.id);
     if (userId) devs = devs.filter(d => d.userId === String(userId));
     if (tagFilter) devs = devs.filter(d => (d.tags || []).includes(tagFilter));
-    fcm = await sendFcm(project, devs, { title, body, url });
+    const nativeDevs = devs.filter(d => String(d.platform).endsWith('-native'));
+    const fcmDevs = devs.filter(d => !String(d.platform).endsWith('-native'));
+    native = await deliverNative(project, nativeDevs, { title, body, url });
+    delivered += native.delivered;
+    fcm = await sendFcm(project, fcmDevs, { title, body, url });
     delivered += fcm.delivered; failed += fcm.failed;
     if (fcm.dead && fcm.dead.length) { await store.deleteDeadDevices(project.id, fcm.dead); removedDead += fcm.dead.length; }
     targets = targets.concat(devs);
   }
 
-  const record = { id: uid(), projectId: project ? project.id : null, title, body: body || '', url: url || '/', targets: targets.length, delivered, failed, removedDead, fcmDelivered: fcm.delivered, fcmSkipped: fcm.skipped || 0, fcmError: fcm.error || undefined, at: new Date().toISOString() };
+  const record = { id: uid(), projectId: project ? project.id : null, title, body: body || '', url: url || '/', targets: targets.length, delivered, failed, removedDead, fcmDelivered: fcm.delivered, fcmSkipped: fcm.skipped || 0, nativeDelivered: native.delivered, nativeQueued: native.queued, fcmError: fcm.error || undefined, at: new Date().toISOString() };
   await store.addHistory(record);
   res.json({ ok: true, ...record });
 }));
@@ -588,5 +685,5 @@ app.get('/signup', (req, res) => res.sendFile(path.join(__dirname, 'public', 'si
 app.get('/dashboard', (req, res) => res.sendFile(path.join(__dirname, 'public', 'dashboard.html')));
 
 initDb()
-  .then(() => app.listen(PORT, () => console.log(`[PushFlow] Running on port ${PORT}`)))
+  .then(() => { const server = app.listen(PORT, () => console.log(`[PushFlow] Running on port ${PORT}`)); attachWebSocket(server); })
   .catch(e => { console.error('DB init failed', e); process.exit(1); });

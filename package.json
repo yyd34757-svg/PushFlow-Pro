@@ -3,7 +3,8 @@
     "@neondatabase/serverless": "^1.2.2",
     "express": "^4.19.2",
     "pg": "^8.13.1",
-    "web-push": "^3.6.7"
+    "web-push": "^3.6.7",
+    "ws": "^8.23.1"
   },
   "description": "Firebase-style push notification platform: accounts, apps, API keys, persistent database",
   "engines": {

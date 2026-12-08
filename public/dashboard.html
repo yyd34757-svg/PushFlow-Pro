@@ -117,7 +117,7 @@
         <div class="tabs">
           <button class="tab active" data-tab="web">🌐 Website</button>
           <button class="tab" data-tab="api">⚙️ REST API (any app)</button>
-          <button class="tab" data-tab="mobile">📱 Android / iOS</button>
+          <button class="tab" data-tab="mobile">📱 Android App (Own Push)</button>
         </div>
 
         <div class="card conn-tab" id="tab-web">
@@ -136,15 +136,28 @@
         </div>
 
         <div class="card conn-tab" id="tab-mobile" style="display:none">
-          <h2>📱 Android app — real FCM push</h2>
+          <h2>📱 Android app — PushFlow OWN push (no third party)</h2>
           <p class="sub" style="line-height:1.8">
-            <b>Step 1:</b> <a href="https://console.firebase.google.com" target="_blank">Firebase Console</a> → create project → add your Android app (package name) → download <b>google-services.json</b> into your app folder.<br>
-            <b>Step 2:</b> Firebase Console → Project settings → <b>Service accounts</b> → Generate new private key → paste that JSON in <b>My Apps</b> → Connect FCM.<br>
-            <b>Step 3:</b> Add Firebase Messaging to your app and register the device token with PushFlow (code below).<br>
-            <b>Step 4:</b> Send from PushFlow dashboard/API — it arrives in your app through Google FCM, exactly like Firebase. 🔥
+            No Firebase, no Google, no middleman. Your app keeps a live WebSocket
+            connection to <b>your</b> PushFlow server through a foreground service.
+            Online phone = instant notification. Offline = queued in your database,
+            delivered the moment the app reconnects. 🔥<br>
+            <b>Honest limit:</b> if the user force-stops the app or the phone brand
+            kills background services (Xiaomi/Oppo battery saver), delivery waits
+            until the app opens again — no system except Google's can beat that.
+            Ask users to allow "Autostart / No battery restriction" for best results.
+          </p>
+          <pre id="ownSnippet" style="margin-top:14px"></pre>
+          <div class="row-btns"><button class="copy-btn" style="padding:11px 18px" data-copy="ownSnippet">Copy Android code</button></div>
+
+          <h2 style="margin-top:28px">🔥 Or use real FCM (Google)</h2>
+          <p class="sub" style="line-height:1.8">
+            <b>Step 1:</b> <a href="https://console.firebase.google.com" target="_blank">Firebase Console</a> → create project → add Android app → download <b>google-services.json</b>.<br>
+            <b>Step 2:</b> Project settings → Service accounts → Generate new private key → paste JSON in <b>My Apps</b> → Connect FCM.<br>
+            <b>Step 3:</b> Register the FCM token from your app (code below). Sends then go through Google FCM.
           </p>
           <pre id="mobileSnippet" style="margin-top:14px"></pre>
-          <div class="row-btns"><button class="copy-btn" style="padding:11px 18px" data-copy="mobileSnippet">Copy code</button></div>
+          <div class="row-btns"><button class="copy-btn" style="padding:11px 18px" data-copy="mobileSnippet">Copy FCM code</button></div>
         </div>
       </section>
     </main>
@@ -259,6 +272,56 @@
   -H "Content-Type: application/json" \\
   -H "x-api-key: ${p.apiKey}" \\
   -d '{"title":"Hello!","body":"New update is live","url":"https://your-site.com"}'`;
+    $('ownSnippet').textContent =
+`// PushFlow OWN push — no Firebase, no third party.
+// 1) build.gradle (app): implementation("com.squareup.okhttp3:okhttp:4.12.0")
+// 2) AndroidManifest: FOREGROUND_SERVICE, POST_NOTIFICATIONS, INTERNET
+//    + <service android:name=".PushFlowService" android:foregroundServiceType="dataSync"/>
+// 3) Start once: startForegroundService(Intent(this, PushFlowService::class.java))
+
+class PushFlowService : Service() {
+    private val client = OkHttpClient.Builder()
+        .pingInterval(25, TimeUnit.SECONDS).build()
+    private var ws: WebSocket? = null
+
+    override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
+        startForeground(1, buildNotification("PushFlow connected", "Listening for notifications"))
+        connect(); return START_STICKY
+    }
+    private fun connect() {
+        val prefs = getSharedPreferences("pushflow", MODE_PRIVATE)
+        var token = prefs.getString("deviceToken", null)
+        if (token == null) { register { connect() }; return }
+        val url = "${origin.replace('https://', 'wss://').replace('http://', 'ws://')}/ws?projectId=${p.id}&token=$token"
+        ws = client.newWebSocket(Request.Builder().url(url).build(), object : WebSocketListener() {
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                val m = JSONObject(text)
+                if (m.optString("type") == "push")
+                    notify(m.optString("title"), m.optString("body"))
+            }
+            override fun onClosed(w: WebSocket, c: Int, r: String) = reconnect()
+            override fun onFailure(w: WebSocket, t: Throwable, r: Response?) = reconnect()
+        })
+    }
+    private fun reconnect() { Handler(Looper.getMainLooper()).postDelayed({ connect() }, 5000) }
+    private fun register(done: () -> Unit) {
+        Thread {
+            val json = JSONObject().put("projectId", "${p.id}")
+                .put("platform", "android").put("userId", "user123")
+            val conn = URL("${origin}/api/devices/native").openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"; conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json")
+            conn.outputStream.write(json.toString().toByteArray())
+            val res = JSONObject(conn.inputStream.bufferedReader().readText())
+            getSharedPreferences("pushflow", MODE_PRIVATE).edit()
+                .putString("deviceToken", res.getString("deviceToken")).apply()
+            Handler(Looper.getMainLooper()).post(done)
+        }.start()
+    }
+    // buildNotification()/notify(): NotificationCompat with a channel,
+    // notify() uses a random id so each push shows separately.
+    override fun onBind(i: Intent?) = null
+}`;
     $('mobileSnippet').textContent =
 `// 1) build.gradle (app):  implementation("com.google.firebase:firebase-messaging:24.0.0")
 //    + google-services.json in the app folder, google-services plugin applied.
